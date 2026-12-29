@@ -1,0 +1,638 @@
+#!/usr/bin/env ruby
+# Blackbox CLI
+# Date: 2026-02-13
+#
+# Workspace, agent, session, and LLM management CLI.
+# Uses optparse (stdlib) to keep dependencies minimal.
+
+require 'bundler/setup'
+require 'optparse'
+require 'json'
+require 'tmpdir'
+
+# Load dotenv before blackbox (so API keys are available)
+if File.exist?(File.join(__dir__, '..', '.env'))
+	require 'dotenv'
+	Dotenv.load(File.join(__dir__, '..', '.env'))
+end
+
+require_relative '../lib/blackbox'
+
+module Blackbox
+	module CLI
+		VERSION = Blackbox::VERSION rescue '0.5.0'
+
+		COMMANDS = {
+			'version'   => 'Show version',
+			'status'    => 'Show system status and loaded components',
+			'init'      => 'Initialize a new workspace in current directory',
+			'workspace' => 'Workspace management (create, list, info, stop)',
+			'agent'     => 'Agent management (create, list, boot, stop, process)',
+			'session'   => 'Session management (list, show, replay)',
+			'llm'       => 'LLM provider commands (chat, models, test)',
+			'demo'      => 'Run the workgroup demo',
+			'help'      => 'Show this help',
+		}.freeze
+
+		class Runner
+			def initialize(args)
+				@args = args
+				@command = args.shift
+				@subcommand = args.first
+			end
+
+			def run
+				case @command
+				when 'version', '-v', '--version'
+					cmd_version
+				when 'status'
+					cmd_status
+				when 'init'
+					cmd_init
+				when 'workspace', 'ws'
+					cmd_workspace
+				when 'agent', 'ag'
+					cmd_agent
+				when 'session', 'sess'
+					cmd_session
+				when 'llm'
+					cmd_llm
+				when 'demo'
+					cmd_demo
+				when 'server'
+					cmd_server
+				when 'help', '-h', '--help', nil
+					cmd_help
+				else
+					puts "Unknown command: #{@command}"
+					puts "Run 'blackbox help' for usage"
+					exit 1
+				end
+			end
+
+			private
+
+			# ── Version ──────────────────────────────────────────────────
+
+			def cmd_version
+				puts "Blackbox Ruby v#{VERSION}"
+			end
+
+			# ── Status ───────────────────────────────────────────────────
+
+			def cmd_status
+				puts "╔══════════════════════════════════════════════════╗"
+				puts "║  Blackbox Ruby v#{VERSION.ljust(34)}║"
+				puts "╚══════════════════════════════════════════════════╝"
+				puts
+
+				puts "  Core Components:"
+				puts "    ✅ EventBus         — pub/sub with glob patterns"
+				puts "    ✅ Permissions      — glob-based access control"
+				puts "    ✅ Workspace        — sandboxed file operations"
+				puts "    ✅ Sessions         — event-sourced conversations"
+				puts "    ✅ Tools            — tool registry + execution"
+				puts "    ✅ Middleware       — composable DSL"
+				puts "    ✅ Agent Layer      — lifecycle, registry, orchestrator"
+				puts
+
+				puts "  Integrations:"
+				check_gem('ruby_llm',        'RubyLLM       — LLM provider abstraction')
+				check_gem('llm_kit',         'LlmKit        — model resolution')
+				check_gem('vent',            'Vent           — event sourcing')
+				check_gem('chi',             'Chi            — state machines')
+				check_gem('ops',             'Ops            — pipelines')
+				check_gem('reg',             'Reg            — registry/DI')
+				check_gem('rez',             'Rez            — URI resolution')
+				check_gem('prompt_controls', 'PromptControls — prompt shaping')
+				puts
+
+				puts "  Environment:"
+				puts "    Ruby:     #{RUBY_VERSION}"
+				puts "    Platform: #{RUBY_PLATFORM}"
+				api_keys = %w[OPENROUTER_API_KEY OR_API_KEY OPENAI_API_KEY GEMINI_API_KEY]
+				configured = api_keys.select { |k| ENV[k] && !ENV[k].empty? }
+				if configured.any?
+					puts "    API Keys: #{configured.join(', ')}"
+				else
+					puts "    API Keys: ⚠️  None configured"
+				end
+			end
+
+			def check_gem(name, label)
+				begin
+					require name
+					puts "    ✅ #{label}"
+				rescue LoadError
+					puts "    ⬚  #{label} (not loaded)"
+				rescue => e
+					puts "    ⚠️  #{label} (load error: #{e.class})"
+				end
+			end
+
+			# ── Init ─────────────────────────────────────────────────────
+
+			def cmd_init
+				puts "Initializing Blackbox workspace..."
+
+				dir = '.blackbox'
+				Dir.mkdir(dir) unless Dir.exist?(dir)
+				puts "  ✓ Created #{dir}/"
+
+				write_template("#{dir}/Project.md", <<~MD)
+					# Project Context
+
+					## Overview
+
+					[Describe your project here]
+
+					## Architecture
+
+					[Key architectural decisions]
+
+					## Current Focus
+
+					[What you're working on now]
+				MD
+
+				write_template("#{dir}/config.yml", <<~YML)
+					# Blackbox Workspace Configuration
+					workspace:
+					  name: #{File.basename(Dir.pwd)}
+					  permissions:
+					    read: ['**/*.rb', '**/*.md', '**/*.yml']
+					    write: ['tmp/**/*']
+					    execute: ['bundle*', 'rake*']
+					    deny: ['rm -rf*']
+
+					agents:
+					  default_model: anthropic/claude-haiku-4.5
+
+					persistence:
+					  backend: sqlite
+					  database: .blackbox/state.db
+				YML
+
+				puts "\n✅ Workspace initialized!"
+				puts "   Edit .blackbox/Project.md and .blackbox/config.yml"
+			end
+
+			def write_template(path, content)
+				unless File.exist?(path)
+					File.write(path, content)
+					puts "  ✓ Created #{path}"
+				else
+					puts "  ⊘ #{path} already exists, skipping"
+				end
+			end
+
+			# ── Workspace ────────────────────────────────────────────────
+
+			def cmd_workspace
+				sub = @args.shift
+				case sub
+				when 'create'
+					workspace_create
+				when 'info'
+					workspace_info
+				when 'list', 'ls'
+					workspace_list
+				when 'stop'
+					workspace_stop
+				else
+					puts "Usage: blackbox workspace [create|info|list|stop]"
+					puts
+					puts "  create  --name NAME --root PATH   Create a workspace"
+					puts "  info    --name NAME               Show workspace details"
+					puts "  list                              List active workspaces"
+					puts "  stop    --name NAME               Stop and release workspace"
+				end
+			end
+
+			def workspace_create
+				parse_options do |o|
+					o.on('--name NAME', 'Workspace name') { |v| @opt_name = v }
+					o.on('--root PATH', 'Root path') { |v| @opt_root = v }
+				end
+
+				name = @opt_name || 'default'
+				root = @opt_root || Dir.pwd
+
+				ws = Blackbox::Workspace.new(root_path: root, box_name: name)
+				ws.lock!(owner: 'cli')
+				ws.boot!
+
+				persistence_store.save_workspace(ws)
+
+				puts "✅ Workspace '#{name}' created and persisted"
+				puts "   Root:  #{root}"
+				puts "   State: #{ws.lifecycle_state}"
+			end
+
+			def workspace_list
+				workspaces = persistence_store.list_workspaces
+				if workspaces.empty?
+					puts "No workspaces. Use 'blackbox workspace create' to create one."
+				else
+					puts "Workspaces:"
+					workspaces.each do |ws|
+						state = ws[:lifecycle_state] || 'unknown'
+						puts "  • #{ws[:name]} → #{ws[:root_path]} (#{state})"
+					end
+				end
+			end
+
+			def workspace_info
+				parse_options do |o|
+					o.on('--name NAME', 'Workspace name') { |v| @opt_name = v }
+				end
+
+				name = @opt_name || 'default'
+				ws = persistence_store.load_workspace(name)
+
+				unless ws
+					puts "Workspace '#{name}' not found."
+					return
+				end
+
+				agents = persistence_store.load_agents(name)
+				events = persistence_store.event_count(workspace_name: name)
+
+				puts "Workspace: #{name}"
+				puts "  Root:    #{ws.root_path}"
+				puts "  Agents:  #{agents.size}"
+				agents.each { |a| puts "    • #{a[:name]} (#{a[:role]}, #{a[:model] || 'default'})" }
+				puts "  Events:  #{events}"
+			end
+
+			def workspace_stop
+				parse_options do |o|
+					o.on('--name NAME', 'Workspace name') { |v| @opt_name = v }
+				end
+
+				name = @opt_name || 'default'
+				ws = persistence_store.load_workspace(name)
+
+				if ws
+					persistence_store.delete_workspace(name)
+					puts "✅ Workspace '#{name}' stopped and removed"
+				else
+					puts "Workspace '#{name}' not found."
+				end
+			end
+
+			# ── Agent ────────────────────────────────────────────────────
+
+			def cmd_agent
+				sub = @args.shift
+				case sub
+				when 'create'
+					agent_create
+				when 'list', 'ls'
+					agent_list
+				when 'process', 'ask'
+					agent_process
+				when 'info'
+					agent_info
+				else
+					puts "Usage: blackbox agent [create|list|process|info]"
+					puts
+					puts "  create  --name NAME --role ROLE    Create an agent"
+					puts "  list                               List agents in workspace"
+					puts "  process --name NAME --prompt TEXT  Send prompt to agent"
+					puts "  info    --name NAME                Show agent details"
+				end
+			end
+
+			def agent_create
+				parse_options do |o|
+					o.on('--name NAME', 'Agent name') { |v| @opt_name = v }
+					o.on('--role ROLE', 'Agent role') { |v| @opt_role = v }
+					o.on('--model MODEL', 'LLM model') { |v| @opt_model = v }
+				end
+
+				name = @opt_name || 'Assistant'
+				role = @opt_role&.to_sym || :general
+
+				agent = Blackbox::Agent::Base.new(
+					name: name,
+					role: role,
+					instructions: ["You are #{name}, a #{role} agent."]
+				)
+
+				puts "✅ Agent '#{name}' created"
+				puts "   ID:   #{agent.id}"
+				puts "   Role: #{agent.role}"
+				puts "   Mode: #{agent.mode}"
+			end
+
+			def agent_list
+				ws = load_default_workspace
+				if ws
+					puts "Agents in workspace '#{ws.box_name}':"
+					ws.agent_registry.all.each do |id, agent|
+						puts "  #{agent.name} (#{agent.role}) — #{agent.mode}"
+					end
+					puts "  Total: #{ws.agent_registry.count}"
+				else
+					puts "No workspace active. Create one first: blackbox workspace create"
+				end
+			end
+
+			def agent_process
+				parse_options do |o|
+					o.on('--name NAME', 'Agent name') { |v| @opt_name = v }
+					o.on('--prompt TEXT', 'Prompt text') { |v| @opt_prompt = v }
+					o.on('--model MODEL', 'LLM model override') { |v| @opt_model = v }
+				end
+
+				prompt = @opt_prompt || @args.join(' ')
+				if prompt.empty?
+					puts "Error: --prompt is required"
+					return
+				end
+
+				model = @opt_model || 'anthropic/claude-haiku-4.5'
+				name = @opt_name || 'CLI-Agent'
+
+				puts "🤖 #{name} processing with #{model}..."
+				puts "   Prompt: #{prompt[0..80]}#{'...' if prompt.length > 80}"
+				puts
+
+				begin
+					require_relative '../lib/blackbox/llm/ruby_llm_config'
+
+					chat = RubyLLM.chat(model: model)
+					response = chat.ask(prompt)
+
+					puts "═" * 60
+					puts response.content
+					puts "═" * 60
+					puts
+					puts "  Model: #{model}"
+					puts "  Input tokens:  #{response.input_tokens}" if response.respond_to?(:input_tokens)
+					puts "  Output tokens: #{response.output_tokens}" if response.respond_to?(:output_tokens)
+				rescue => e
+					puts "❌ LLM Error: #{e.message}"
+					puts "   Make sure API keys are set in .env"
+				end
+			end
+
+			def agent_info
+				parse_options do |o|
+					o.on('--name NAME', 'Agent name') { |v| @opt_name = v }
+				end
+				puts "Agent info: #{@opt_name || '(specify --name)'}"
+				puts "  Use 'blackbox agent list' to see available agents"
+			end
+
+			# ── Session ──────────────────────────────────────────────────
+
+			def cmd_session
+				sub = @args.shift
+				case sub
+				when 'list', 'ls'
+					session_list
+				when 'show'
+					session_show
+				when 'replay'
+					session_replay
+				else
+					puts "Usage: blackbox session [list|show|replay]"
+					puts
+					puts "  list                     List recent sessions"
+					puts "  show  --id SESSION_ID    Show session details"
+					puts "  replay --id SESSION_ID   Replay session events"
+				end
+			end
+
+			def session_list
+				events = Blackbox::EventBus.recent_events(20)
+				session_events = events.select { |e| e.name.start_with?('session.') }
+
+				if session_events.empty?
+					puts "No sessions recorded yet."
+				else
+					puts "Recent session events:"
+					session_events.each do |e|
+						puts "  #{e.name} — #{e.data}"
+					end
+				end
+			end
+
+			def session_show
+				parse_options do |o|
+					o.on('--id ID', 'Session ID') { |v| @opt_id = v }
+				end
+				puts "Session: #{@opt_id || '(specify --id)'}"
+			end
+
+			def session_replay
+				parse_options do |o|
+					o.on('--id ID', 'Session ID') { |v| @opt_id = v }
+				end
+
+				puts "Replaying events..."
+				Blackbox::EventBus.events.each do |event|
+					puts "  #{event.name}: #{event.data}"
+				end
+			end
+
+			# ── LLM ──────────────────────────────────────────────────────
+
+			def cmd_llm
+				sub = @args.shift
+				case sub
+				when 'chat'
+					llm_chat
+				when 'models'
+					llm_models
+				when 'test'
+					llm_test
+				when 'providers'
+					llm_providers
+				else
+					puts "Usage: blackbox llm [chat|models|test|providers]"
+					puts
+					puts "  chat      --prompt TEXT --model MODEL   Chat with an LLM"
+					puts "  models                                  List configured models"
+					puts "  test                                    Test LLM connectivity"
+					puts "  providers                               Show available providers"
+				end
+			end
+
+			def llm_chat
+				parse_options do |o|
+					o.on('--prompt TEXT', 'Prompt') { |v| @opt_prompt = v }
+					o.on('--model MODEL', 'Model') { |v| @opt_model = v }
+				end
+
+				prompt = @opt_prompt || @args.join(' ')
+				if prompt.empty?
+					puts "Usage: blackbox llm chat --prompt 'your question'"
+					return
+				end
+
+				model = @opt_model || 'anthropic/claude-haiku-4.5'
+				puts "💬 Chatting with #{model}..."
+				puts
+
+				begin
+					require_relative '../lib/blackbox/llm/ruby_llm_config'
+					chat = RubyLLM.chat(model: model)
+					response = chat.ask(prompt)
+					puts response.content
+				rescue => e
+					puts "❌ Error: #{e.message}"
+				end
+			end
+
+			def llm_models
+				puts "Configured Models:"
+				puts "  Default:   anthropic/claude-haiku-4.5"
+				puts "  Embedding: text-embedding-3-small"
+				puts
+				puts "Provider Shortcuts:"
+				puts "  .haiku       → anthropic/claude-3-5-haiku-20241022"
+				puts "  .sonnet      → anthropic/claude-3-5-sonnet-20241022"
+				puts "  .opus        → anthropic/claude-4.1-opus"
+				puts "  .gpt4        → openai/gpt-4o"
+				puts "  .gemini_flash → google/gemini-2.0-flash-exp:free"
+				puts "  .minimax     → openrouter/minimax/minimax-01"
+				puts "  .default     → openrouter/minimax/minimax-01"
+				puts
+				puts "Local (Ollama):"
+				puts "  Chat:      ollama/qwen2.5-coder:latest"
+				puts "  Embedding: ollama/mxbai-embed-large"
+			end
+
+			def llm_test
+				puts "Testing LLM connectivity..."
+				puts
+
+				begin
+					require_relative '../lib/blackbox/llm/ruby_llm_config'
+					puts "  ✅ RubyLLM loaded and configured"
+
+					# Test with a simple prompt
+					provider = Blackbox::LLM::Provider.default
+					puts "  ✅ Default provider: #{provider.model}"
+
+					puts "\n  Testing API connection..."
+					chat = RubyLLM.chat(model: provider.model)
+					response = chat.ask("Say 'hello' in one word.")
+					puts "  ✅ Response: #{response.content.strip}"
+					puts "\n✅ LLM connectivity verified!"
+				rescue LoadError => e
+					puts "  ❌ RubyLLM not available: #{e.message}"
+				rescue => e
+					puts "  ❌ Connection failed: #{e.message}"
+				end
+			end
+
+			def llm_providers
+				puts "Available Providers:"
+				puts "  • OpenRouter  (OPENROUTER_API_KEY / OR_API_KEY)"
+				puts "  • OpenAI     (OPENAI_API_KEY)"
+				puts "  • Gemini     (GEMINI_API_KEY)"
+				puts "  • Ollama     (local, no key needed)"
+				puts
+
+				%w[OPENROUTER_API_KEY OR_API_KEY OPENAI_API_KEY GEMINI_API_KEY].each do |key|
+					status = ENV[key] && !ENV[key].empty? ? '✅' : '⬚ '
+					puts "  #{status} #{key}"
+				end
+			end
+
+			# ── Demo ─────────────────────────────────────────────────────
+
+			def cmd_demo
+				demo_name = @args.shift || 'workgroup'
+				demo_file = File.join(__dir__, '..', 'examples', "#{demo_name}_demo.rb")
+
+				if File.exist?(demo_file)
+					puts "Running #{demo_name} demo..."
+					puts
+					load demo_file
+				else
+					puts "Demo not found: #{demo_name}"
+					puts "Available demos:"
+					Dir.glob(File.join(__dir__, '..', 'examples', '*_demo.rb')).each do |f|
+						puts "  • #{File.basename(f, '_demo.rb')}"
+					end
+					exit 1
+				end
+			end
+
+			# ── Server ───────────────────────────────────────────────────
+
+			def cmd_server
+				itsi_config = File.join(__dir__, '..', 'Itsi.rb')
+				if File.exist?(itsi_config)
+					puts "Starting Blackbox server..."
+					load itsi_config
+				else
+					puts "Itsi.rb config not found"
+					exit 1
+				end
+			end
+
+			# ── Help ─────────────────────────────────────────────────────
+
+			def cmd_help
+				puts "╔══════════════════════════════════════════════════╗"
+				puts "║  Blackbox Ruby v#{VERSION.ljust(34)}║"
+				puts "╚══════════════════════════════════════════════════╝"
+				puts
+				puts "Usage: blackbox [command] [subcommand] [options]"
+				puts
+				puts "Commands:"
+				COMMANDS.each do |cmd, desc|
+					puts "  #{cmd.ljust(12)} #{desc}"
+				end
+				puts
+				puts "Shortcuts:"
+				puts "  ws   → workspace"
+				puts "  ag   → agent"
+				puts "  sess → session"
+				puts
+				puts "Examples:"
+				puts "  blackbox status"
+				puts "  blackbox init"
+				puts "  blackbox workspace create --name myproject"
+				puts "  blackbox agent process --prompt 'explain this code'"
+				puts "  blackbox llm chat --prompt 'hello world'"
+				puts "  blackbox llm test"
+				puts "  blackbox demo workgroup"
+			end
+
+			# ── Helpers ──────────────────────────────────────────────────
+
+			def parse_options
+				parser = OptionParser.new
+				yield(parser)
+				parser.parse!(@args)
+			rescue OptionParser::InvalidOption
+				# Silently ignore unknown options for flexibility
+			end
+
+			def persistence_store
+				@persistence_store ||= Blackbox::Persistence::Store.new(
+					path: File.join(Dir.home, '.blackbox', 'state.db')
+				)
+			end
+
+			def load_default_workspace
+				workspaces = persistence_store.list_workspaces
+				return nil if workspaces.empty?
+
+				persistence_store.load_workspace(workspaces.first[:name])
+			rescue
+				nil
+			end
+		end
+	end
+end
+
+# Run it
+Blackbox::CLI::Runner.new(ARGV.dup).run

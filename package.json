@@ -1,0 +1,12 @@
+{
+  "name": "blackbox-engine",
+  "private": true,
+  "scripts": {
+    "build:css": "tailwindcss -i app/assets/css/blackbox.css -o app/assets/css/build/blackbox.css --minify",
+    "watch:css": "tailwindcss -i app/assets/css/blackbox.css -o app/assets/css/build/blackbox.css --watch"
+  },
+  "devDependencies": {
+    "tailwindcss": "^3.4.0",
+    "daisyui": "^4.12.0"
+  }
+}

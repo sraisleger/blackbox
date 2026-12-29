@@ -1,0 +1,39 @@
+en:
+  wired_locations:
+    crownfall:
+      war:
+        middleware:
+          - EnvironmentalPressureLayer
+          - CollectiveInfluenceLayer
+        environmental_factors:
+          noise_level: 0.2
+          resource_pressure: 0.3
+      diplomacy:
+        middleware:
+          - RoleOverlayLayer
+          - InteractionContextLayer
+          - ConstraintRelaxationLayer
+        environmental_factors:
+          noise_level: 0.1
+          trust_decay: 0.05
+      production:
+        middleware:
+          - RoleOverlayLayer
+          - FocusAmplifierLayer
+        environmental_factors:
+          noise_level: 0.1
+          focus_threshold: 0.7
+      movement_attack:
+        middleware:
+          - RoleOverlayLayer
+          - CollectiveInfluenceLayer
+          - AdaptivePressureLayer
+        environmental_factors:
+          noise_level: 0.25
+          pressure_trend: :high
+      resolution:
+        middleware:
+          - EnvironmentalPressureLayer
+          - AdaptivePressureLayer
+        environmental_factors:
+          noise_level: 0.15

@@ -1,0 +1,33 @@
+en:
+  wired_locations:
+    vault:
+      exploration:
+        middleware:
+          - FocusLayer
+          - CreativityLayer
+        environmental_factors:
+          noise_level: 0.15
+          sandbox: true
+      deduction:
+        middleware:
+          - RoleOverlayLayer
+          - FocusLayer
+        environmental_factors:
+          noise_level: 0.1
+          focus_threshold: 0.75
+      time_pressure:
+        middleware:
+          - EnvironmentalPressureLayer
+          - CollectiveInfluenceLayer
+          - AdaptivePressureLayer
+        environmental_factors:
+          noise_level: 0.3
+          resource_pressure: 0.6
+      endgame:
+        middleware:
+          - RoleOverlayLayer
+          - ConstraintRelaxationLayer
+          - AdaptivePressureLayer
+        environmental_factors:
+          noise_level: 0.35
+          pressure_trend: :high

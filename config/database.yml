@@ -1,0 +1,25 @@
+# Blackbox Engine — Standalone Development Database
+#
+# SQLite for development and test. When mounted as an engine in a host
+# app (e.g., UA), the host app's database.yml takes precedence and the
+# engine uses connects_to to share the host connection.
+#
+# To use PostgreSQL instead, swap adapter to postgresql and update
+# the database name.
+
+default: &default
+  adapter: sqlite3
+  pool: <%= ENV.fetch("RAILS_MAX_THREADS") { 5 } %>
+  timeout: 5000
+
+development:
+  <<: *default
+  database: db/blackbox_development.sqlite3
+
+test:
+  <<: *default
+  database: db/blackbox_test.sqlite3
+
+production:
+  <<: *default
+  database: db/blackbox_production.sqlite3

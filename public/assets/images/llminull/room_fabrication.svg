@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600" viewBox="0 0 800 600">
+  <rect width="800" height="600" fill="#101010"/>
+  <rect x="250" y="200" width="300" height="200" fill="#1a1a1a" stroke="#333" stroke-width="2"/>
+  <text x="400" y="450" fill="#444" font-family="monospace" font-size="16" text-anchor="middle">FABRICATION LAB</text>
+</svg>

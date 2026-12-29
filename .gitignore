@@ -1,0 +1,15 @@
+.phlexed/
+node_modules/
+app/assets/css/build/
+
+# secrets / local env
+.env
+.env.*
+!.env.example
+tmp/
+coverage/
+.docs/
+.prj/
+log/
+*.sqlite3
+*.sqlite3-*
