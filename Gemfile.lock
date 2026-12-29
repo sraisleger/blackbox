@@ -417,8 +417,6 @@ GEM
       ruby_llm-schema (~> 0)
       zeitwerk (~> 2)
     ruby_llm-schema (0.2.5)
-    savvy_openrouter (0.4.2)
-      faraday (>= 2.0, < 4)
     securerandom (0.4.1)
     sequel (5.101.0)
       bigdecimal
@@ -475,7 +473,6 @@ DEPENDENCIES
   rez!
   rspec
   ruby_llm
-  savvy_openrouter
   snazzy!
   sqlite3 (~> 2.0)
   vent!
@@ -601,7 +598,6 @@ CHECKSUMS
   rspec-support (3.13.6) sha256=2e8de3702427eab064c9352fe74488cc12a1bfae887ad8b91cba480ec9f8afb2
   ruby_llm (1.16.0) sha256=26bd5310cf2ce55f74a60f8aae0b0d0327b586ff4532c84828103c3b2b905a18
   ruby_llm-schema (0.2.5) sha256=b08cd42e8de7100325e2e868672a56f1915eb23692bb808f51f214e41392104f
-  savvy_openrouter (0.4.2) sha256=78a9220c806d8331c42fadb9360bc8fc51cc7d55484a987186aa023d855cbbd2
   securerandom (0.4.1) sha256=cc5193d414a4341b6e225f0cb4446aceca8e50d5e1888743fac16987638ea0b1
   sequel (5.101.0) sha256=d2ae3fd997a7c4572e8357918e777869faf90dc19310fcd6332747122aed2b29
   snazzy (0.4.1)

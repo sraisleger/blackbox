@@ -15,7 +15,6 @@ gem 'dotenv'
 
 # LLM integration
 gem 'ruby_llm'
-gem 'savvy_openrouter'
 gem 'ollama-ruby'
 
 # Event bus integration

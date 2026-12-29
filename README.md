@@ -3,7 +3,7 @@ type: readme
 name: blackbox-readme
 title: Blackbox Engine — Multi-Agent LLM Runtime & Plugin System
 description: Comprehensive README for the Blackbox Rails engine, covering architecture, subsystems, plugin system, governance integration, dashboard, CLI, and configuration
-date: 2026-07-26
+date: 2026-08-28
 version: 0.9.9
 status: in_progress
 tags: [readme, blackbox, engine, rails, llm, agents, plugins, leashed, bigrig, wired]
@@ -204,19 +204,19 @@ Blackbox::LLM::Provider.opus        # Claude 4.1 Opus
 Blackbox::LLM::Provider.gpt4        # GPT-4o
 Blackbox::LLM::Provider.gemini_flash # Gemini 2.0 Flash
 Blackbox::LLM::Provider.minimax     # MiniMax-01
-Blackbox::LLM::Provider.default     # Auto-selects: Ollama → Savvy → RubyLLM
+Blackbox::LLM::Provider.default     # Auto-selects: Ollama → Snazzy → RubyLLM
 ```
 
 **Provider selection priority** for `.default`:
 1. `OllamaProvider` — if Ollama is running locally (free, no API key needed)
-2. `SavvyProvider` — if `OPENROUTER_API_KEY` or `OR_API_KEY` is set
+2. `SnazzyProvider` — if `OPENROUTER_API_KEY` or `OR_API_KEY` is set
 3. `RubyLLM` — falls back to configured default model
 
 Additional providers:
 - `Blackbox::LLM::OllamaProvider` — local Ollama integration
-- `Blackbox::LLM::SavvyProvider` — SavvyOpenRouter integration
+- `Blackbox::LLM::SnazzyProvider` — Snazzy OpenRouter client (chat + decisions API; `SavvyProvider`/`SavvyConfig` remain as deprecated aliases)
 
-Configuration is handled by `Blackbox::LLM::RubyLLMConfig` which loads API keys from `.env`.
+Configuration is handled by `Blackbox::LLM::RubyLLMConfig` (RubyLLM keys) and `Blackbox::LLM::SnazzyConfig` (OpenRouter via snazzy; auto-configures a shared `Snazzy::Client` when `OPENROUTER_API_KEY`/`OR_API_KEY` is set). Both load keys from `.env` via Dotenv.
 
 ### Tools
 
@@ -446,7 +446,7 @@ Events published: `hitl.decision_requested`, `hitl.decision_resolved`.
 
 The web dashboard renders approval cards via `hitl_queue_controller.js` (ActionCable) and handles button clicks via `hitl_controller.js`.
 
-See `.docs/HITL_UPGRADE_SPEC.md` for the roadmap to full interactive human play.
+A roadmap for full interactive human play exists in the local `.docs/.archive/` stash (not in the repo).
 
 ### Persistence
 
@@ -460,6 +460,11 @@ Blackbox uses ActiveRecord with SQLite for development. The following models are
 | `Blackbox::Inference` | `inferences` | LLM inference records (tokens, cost, latency) |
 | `Blackbox::Obj` | `objs` | Generic object storage |
 | `Blackbox::Plugin` | `plugins` | Plugin registry (enabled/disabled state) |
+| `Blackbox::Work::Session` | `blackbox_sessions` | Work module sessions |
+| `Blackbox::Work::Transcript` | `blackbox_transcripts` | Work module transcripts |
+| `Blackbox::Wired::WiredEvent` | `wired_events` | Wired event store |
+
+`objs` also backs the Work object-store models (`Work::WorkflowExecution`, `Work::WorkflowStep`, `Work::Flow::Workflow`/`Step`/`Execution` via `collective_id`/`group_id`), and `events` backs the `Work::Interactions::Event::*` STI hierarchy (Started/Completed/Failed/Paused/Resumed/MessageSent).
 
 When mounted in a host app, the host app's database configuration takes precedence. The engine uses `connects_to` to share the host connection.
 
@@ -548,6 +553,8 @@ The runner:
 | **Poker** | `poker` | Texas Hold'em with LLM agents, tool calling, Wired behavioral integration |
 | **Crownfall** | `crownfall` | RTS-style faction game with LLM-driven strategy |
 | **Vault Race** | `vault_race` | Cooperative escape-room puzzle race with LLM teams |
+| **Vybz** | `vybz` | Media/production tools plugin |
+| **LLMiNull** | `llminull` | Liminal-space exploration game (Three.js rooms/walkways) |
 | **Blackbox Demo** | `blackbox_demo` | Reference demo plugin |
 
 Each plugin has its own `app/` directory with `interactions/`, `services/`, `agents/`, `tools/` subdirectories. Plugins can define custom routes via `config/routes.rb`.
@@ -623,7 +630,7 @@ Leashed.config.cost_tracker.add_usage(
 )
 ```
 
-**Note:** Token estimation (`content.length / 4`) is a placeholder. Future work should use actual token counts from the provider response (see `PUNCHLIST.md`).
+**Note:** Token estimation (`content.length / 4`) is a placeholder. Future work should use actual token counts from the provider response.
 
 **Project root wiring:** `Leashed.config.project_root` is set automatically in two places:
 - Engine `after_initialize` — defaults to the engine root
@@ -657,12 +664,15 @@ Blackbox includes a full web dashboard built with Phlex views, DaisyUI/Tailwind 
 
 - `ApplicationLayout` — Base HTML structure with sidebar, main content, and HITL queue container
 - `DashboardView` — Engine overview (version, subsystem status, plugin list, event feed)
-- `PokerDashboardView`, `CrownfallDashboardView`, `VaultRaceDashboardView` — Plugin-specific dashboards
+- `PokerDashboardView`, `CrownfallDashboardView`, `VaultRaceDashboardView`, `VybzDashboardView`, `LlminullDashboardView` — Plugin-specific dashboards
 - `RunTranscriptView` — Event transcript for a specific plugin run
 - `SessionsView`, `SessionChatView` — Session listing and chat interface
 - `AgentsView` — Agent listing and status
 - `WorkspaceView` — Workspace file browser
 - `AnalyticsView` — LLM inference analytics
+- `PluginPlaceholderView`, `NotFoundView` — Fallback views
+
+All views live in `app/views/` (Phlex).
 
 **Components:**
 - `Sidebar` — Navigation with dynamic plugin links
@@ -815,7 +825,7 @@ bin/rails blackbox:install:migrations
 bin/rails db:migrate
 ```
 
-See `APP_HANDOFF.md` for detailed host app integration instructions.
+See `docs/BLACKBOX_BOOT_REPORT.md` for the current verified mount/boot state.
 
 ---
 
@@ -925,9 +935,9 @@ In development, plugin manifests are automatically reloaded when `.rb` files in 
 bundle exec rspec
 ```
 
-Tests use RSpec. The engine includes generators configured for RSpec.
+Tests use RSpec (617 examples). The engine includes generators configured for RSpec.
 
-See `PUNCHLIST.md` for pending test items related to Leashed integration.
+**Caution:** `spec/unit/agent_spec.rb` makes real OpenRouter calls (~$0.0005/call) — set `BLACKBOX_STUB_LLM` once that flag lands, or run selectively.
 
 ---
 
@@ -965,8 +975,8 @@ BLACKBOX-RAILS/
 │   │   │   ├── ruby_llm_config.rb
 │   │   │   ├── ollama_provider.rb
 │   │   │   ├── ollama_config.rb
-│   │   │   ├── savvy_provider.rb
-│   │   │   └── savvy_config.rb
+│   │   │   ├── snazzy_provider.rb
+│   │   │   └── snazzy_config.rb
 │   │   ├── tool/                      # Tool system
 │   │   │   ├── base_tool.rb
 │   │   │   ├── registry.rb
@@ -999,20 +1009,29 @@ BLACKBOX-RAILS/
 │   │   │   ├── dashboard_registry.rb
 │   │   │   ├── loader.rb
 │   │   │   └── configurator.rb
-│   │   ├── work/                      # Work module internals
-│   │   └── views/                     # Phlex views
-│   │       ├── application_layout.rb
-│   │       ├── dashboard_view.rb
-│   │       ├── run_transcript_view.rb
-│   │       ├── poker_dashboard_view.rb
-│   │       ├── crownfall_dashboard_view.rb
-│   │       ├── vault_race_dashboard_view.rb
-│   │       └── components/
-│   │           ├── sidebar.rb
-│   │           ├── event_feed.rb
-│   │           ├── run_controls.rb
-│   │           └── hitl_approval_card.rb
+│   │   └── work/                      # Work module internals
 ├── app/
+│   ├── views/                         # Phlex views
+│   │   ├── application_layout.rb
+│   │   ├── dashboard_view.rb
+│   │   ├── run_transcript_view.rb
+│   │   ├── sessions_view.rb
+│   │   ├── session_chat_view.rb
+│   │   ├── agents_view.rb
+│   │   ├── workspace_view.rb
+│   │   ├── analytics_view.rb
+│   │   ├── not_found_view.rb
+│   │   ├── plugin_placeholder_view.rb
+│   │   ├── poker_dashboard_view.rb
+│   │   ├── crownfall_dashboard_view.rb
+│   │   ├── vault_race_dashboard_view.rb
+│   │   ├── vybz_dashboard_view.rb
+│   │   ├── llminull_dashboard_view.rb
+│   │   └── components/
+│   │       ├── sidebar.rb
+│   │       ├── event_feed.rb
+│   │       ├── run_controls.rb
+│   │       └── hitl_approval_card.rb
 │   ├── controllers/blackbox/
 │   │   ├── application_controller.rb
 │   │   ├── dashboard_controller.rb
@@ -1032,7 +1051,14 @@ BLACKBOX-RAILS/
 │   │   ├── event.rb
 │   │   ├── inference.rb
 │   │   ├── obj.rb
-│   │   └── plugin.rb
+│   │   ├── plugin.rb
+│   │   └── work/                    # Work namespace models (AR-backed)
+│   │       ├── session.rb
+│   │       ├── transcript.rb
+│   │       ├── workflow_execution.rb
+│   │       ├── workflow_step.rb
+│   │       ├── flow/                # workflow/step/execution (objs-backed)
+│   │       └── interactions/event.rb # STI event types on `events`
 │   ├── channels/blackbox/
 │   │   └── event_channel.rb
 │   └── javascript/
@@ -1048,20 +1074,30 @@ BLACKBOX-RAILS/
 │   ├── poker/
 │   ├── crownfall/
 │   ├── vault_race/
+│   ├── vybz/
+│   ├── llminull/
 │   └── blackbox_demo/
 ├── config/
 │   ├── application.rb
 │   ├── routes.rb
 │   └── database.yml
 ├── db/migrate/
-│   └── 001-011_*.rb
+│   └── 001-012_*.rb
 ├── bin/
 │   └── blackbox                      # CLI
-├── .docs/                             # Documentation
+├── docs/                              # Current reports & integration specs
+│   ├── BLACKBOX_BOOT_REPORT.md
+│   ├── WORKSTREAMS_REPORT.md
+│   ├── SPEC_DESIGN_INPUTS.md
+│   ├── INTEGRATION_SPEC.md
+│   ├── RCAID_ANALYSIS.md
+│   ├── COGITO_REANALYSIS.md
+│   ├── SIM_AGENTS_REPORT.md
+│   └── SIM_AGENTS_OFFLOAD_MAP.md
 ├── Gemfile
-├── PUNCHLIST.md
-├── APP_HANDOFF.md
 └── config.ru
+
+# `.docs/` — local-only archive of stale docs/snapshots (gitignored, not in repo)
 ```
 
 ---
@@ -1080,7 +1116,7 @@ BLACKBOX-RAILS/
 | `async` | Async/fiber scheduling |
 | `dotenv` | Environment variable loading |
 | `ruby_llm` | LLM provider abstraction |
-| `savvy_openrouter` | OpenRouter integration |
+| `snazzy` | OpenRouter client (chat + decisions API) — local path dep on `LIBS/SNAZZY` |
 | `ollama-ruby` | Ollama integration |
 | `local_bus` | Local event bus |
 | `concurrent` | Concurrency primitives (HITL) |
@@ -1090,7 +1126,6 @@ BLACKBOX-RAILS/
 | Library | Purpose | Required |
 |:--------|:--------|:---------|
 | `leashed` | Governance, policy, audit, cost tracking | Optional (graceful degradation) |
-| `llm_kit` | LLM toolkit | Required |
 | `big_rig` | BigRig agent framework | Optional (for BigRigActor) |
 | `guise` | Agent definitions/behaviors | Optional (for GuiseActor) |
 | `chi` | State machines/workflows | Optional (for ChiActor) |
@@ -1104,14 +1139,17 @@ BLACKBOX-RAILS/
 
 ## Documentation Index
 
+Current reports live in `docs/`:
+
 | Document | Description |
 |:---------|:------------|
-| `PUNCHLIST.md` | Leashed integration changes and follow-up items |
-| `APP_HANDOFF.md` | Host app integration guide for plugin execution |
-| `.docs/HITL_UPGRADE_SPEC.md` | Roadmap for human-in-the-loop interactive play |
-| `.docs/BLACKBOX_FRONTEND_SPEC.md` | Frontend specification (Phase 6) |
-| `.docs/CODEBASE_CONTEXT.md` | Codebase context and architecture notes |
-| `.docs/CHANGELOG.md` | Changelog |
-| `.docs/PLUGIN_FRONTEND_ANALYSIS.md` | Plugin frontend analysis |
-| `.docs/FRONT_END_PREASSESSMENT.md` | Frontend pre-assessment |
-| `.docs/WRAPUP.md` | Previous session wrap-up |
+| `docs/BLACKBOX_BOOT_REPORT.md` | Boot-state audit — what loads, what works, what was repaired |
+| `docs/WORKSTREAMS_REPORT.md` | Recent workstreams: Work namespace repair, snazzy wiring, COGITO/DEEZ changes |
+| `docs/SPEC_DESIGN_INPUTS.md` | Design decisions & direction notes (engine form, agent protocol, ECS/TeaTime assessment) |
+| `docs/INTEGRATION_SPEC.md` | DEEZ → FAUX → BLACKBOX(+darkroom) capture/judge/synthesize/optimize/replay loop |
+| `docs/RCAID_ANALYSIS.md` | Host-app (TerrorGate) game state assessment |
+| `docs/COGITO_REANALYSIS.md` | COGITO decision-reasoner analysis and mods |
+| `docs/SIM_AGENTS_REPORT.md` | Sim-agent library survey |
+| `docs/SIM_AGENTS_OFFLOAD_MAP.md` | Work-distribution map across LAB components |
+
+Stale specs, old mirrors, and historical snapshots live in `.docs/.archive/` — **local only, gitignored, not in the repo**.

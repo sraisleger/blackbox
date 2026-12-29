@@ -37,7 +37,6 @@ Gem::Specification.new do |spec|
 	# LLM providers
 	spec.add_dependency "ollama-ruby"
 	spec.add_dependency "ruby_llm"
-	spec.add_dependency "savvy_openrouter"
 	# spec.add_dependency "llm_kit"
 	spec.add_dependency "local_bus"
 
